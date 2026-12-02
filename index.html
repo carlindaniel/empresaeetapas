@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Base de Conhecimento</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>📚 Base de Conhecimento</h1>
+  <div class="tools">
+    <span id="status" class="status"></span>
+    <button class="btn small" id="saveHtml" title="Baixa uma cópia deste HTML com todo o conteúdo gravado dentro dele">💾 Salvar no HTML</button>
+    <button class="btn ghost small" id="export">Exportar</button>
+    <button class="btn ghost small" id="import">Importar</button>
+    <input type="file" id="file" accept=".json" hidden>
+  </div>
+</header>
+<div id="modal" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <input type="text" id="modalTitle" placeholder="Título do material">
+      <button class="btn" id="modalClose">Fechar (Esc)</button>
+    </div>
+    <textarea id="modalBody" placeholder="Escreva as anotações deste material..."></textarea>
+  </div>
+</div>
+<nav id="tabs"></nav>
+<main id="main"></main>
+
+<script id="dados" type="application/json">{}</script>
+<script>
+const AREAS = [
+  ["fin","Financeiro"],
+  ["rh","Recursos Humanos (RH)"],
+  ["com","Comercial (Vendas e Marketing)"],
+  ["op","Operacional (Produção)"],
+  ["gestao","Gestão"]
+];
+const KEY = "base-conhecimento-v1";
+let data, current = localStorage.getItem(KEY + "-tab") || AREAS[0][0];
+// Carrega o que está gravado no navegador e o que está gravado dentro do próprio HTML; usa o mais recente.
+let local, embutido;
+try { local = JSON.parse(localStorage.getItem(KEY)) } catch(e){}
+try { embutido = JSON.parse(document.getElementById("dados").textContent) } catch(e){}
+data = (local && (!embutido || (local._salvoEm||0) >= (embutido._salvoEm||0))) ? local : embutido;
+if (!data) data = {};
+AREAS.forEach(([k]) => data[k] = data[k] || []);
+data._textos = data._textos || {};
+if (!AREAS.some(a => a[0] === current)) current = AREAS[0][0];
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const save = () => {
+  data._salvoEm = Date.now();
+  try {
+    localStorage.setItem(KEY, JSON.stringify(data));
+    $("status").textContent = "✔ Salvo no navegador às " + new Date().toLocaleTimeString("pt-BR");
+  } catch(e){ $("status").textContent = "⚠ Não foi possível salvar no navegador — use “Salvar no HTML”"; }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const $ = id => document.getElementById(id);
+
+function renderTabs(){
+  $("tabs").innerHTML = AREAS.map(([k,n]) =>
+    `<button class="${k===current?'active':''}" data-tab="${k}">${n} (${data[k].length})</button>`).join("");
+}
+
+function render(){
+  renderTabs();
+  const etapas = data[current];
+  const nome = AREAS.find(a => a[0] === current)[1];
+  $("main").innerHTML = `
+    <div class="etapa">
+      <h3>Texto geral — ${nome}</h3>
+      <textarea data-f="areaText" style="min-height:120px;resize:vertical" placeholder="Escreva aqui o conhecimento geral desta área...">${esc(data._textos[current] || "")}</textarea>
+    </div>
+    <form class="add-row" id="addEtapa">
+      <input type="text" id="newEtapa" placeholder="Nome da nova etapa..." required>
+      <button class="btn">+ Etapa</button>
+      ${etapas.length ? `<button type="button" class="btn ghost" data-a="toggleAll">${etapas.every(e => e.aberta) ? "Fechar todas as etapas" : "Abrir todas as etapas"}</button>` : ""}
+    </form>` +
+    (etapas.length ? etapas.map((e,i) => `
+    <section class="etapa" data-id="${e.id}">
+      <div class="etapa-head">
+        <button class="tog" data-a="toggleEtapa" title="Abrir/fechar etapa">${e.aberta ? "▾" : "▸"}</button>
+        <span class="num" data-a="toggleEtapa">${i+1}</span>
+        <input type="text" data-f="title" value="${esc(e.title)}">
+        <span class="resumo" data-a="toggleEtapa" title="Abrir/fechar etapa">${e.materiais.length} mat. · ${e.notas.length} notas</span>
+        <button class="del" data-a="up" title="Subir">↑</button>
+        <button class="del" data-a="down" title="Descer" style="color:var(--muted)">↓</button>
+        <button class="del" data-a="delEtapa" title="Excluir etapa">🗑</button>
+      </div>
+      ${e.aberta ? `<div class="cols">
+        <div>
+          <h3>Materiais</h3>
+          <ul>${e.materiais.map(m => `
+            <li class="mat ${m.done?'done':''}" data-mid="${m.id}">
+              <div class="mat-row">
+                <input type="checkbox" data-a="toggle" ${m.done?'checked':''}>
+                <input type="text" data-f="mat" value="${esc(m.text)}">
+                <button class="tog ${m.body?'has':''}" data-a="openMat" title="Abrir anotações em tela grande">⤢${m.body?' 📝':''}</button>
+                <button class="del" data-a="delMat">✕</button>
+              </div>
+            </li>`).join("")}</ul>
+          <form data-form="mat" class="add-row" style="margin:0"><input type="text" placeholder="Novo material..." required><button class="btn small">+</button></form>
+        </div>
+        <div>
+          <h3>Blocos de notas <button class="btn ghost small" data-a="addNota">+ Nota</button></h3>
+          ${e.notas.map(n => `
+            <div class="nota" data-nid="${n.id}">
+              <div class="nota-top"><input type="text" data-f="nTitle" value="${esc(n.title)}" placeholder="Título"><button class="del" data-a="delNota">✕</button></div>
+              <textarea data-f="nText" placeholder="Escreva aqui...">${esc(n.text)}</textarea>
+            </div>`).join("")}
+        </div>
+      </div>` : ""}
+    </section>`).join("") : `<div class="empty">Nenhuma etapa ainda. Adicione a primeira acima.</div>`);
+}
+
+const find = el => {
+  const s = el.closest(".etapa"); if (!s) return {};
+  const e = data[current].find(x => x.id === s.dataset.id);
+  const m = el.closest("[data-mid]"), n = el.closest("[data-nid]");
+  return { e, m: m && e.materiais.find(x => x.id === m.dataset.mid), n: n && e.notas.find(x => x.id === n.dataset.nid) };
+};
+
+document.addEventListener("click", ev => {
+  const t = ev.target;
+  if (t.dataset.tab){ current = t.dataset.tab; localStorage.setItem(KEY+"-tab", current); render(); return; }
+  const a = t.dataset.a; if (!a || a === "toggle") return;
+  if (a === "toggleAll"){
+    const abrir = !data[current].every(x => x.aberta);
+    data[current].forEach(x => x.aberta = abrir);
+    save(); render(); return;
+  }
+  const { e, m, n } = find(t); if (!e) return;
+  const list = data[current], i = list.indexOf(e);
+  if (a === "toggleEtapa") e.aberta = !e.aberta; else
+  if (a === "delEtapa" && confirm("Excluir esta etapa e todo o conteúdo?")) list.splice(i,1);
+  else if (a === "up" && i > 0) [list[i-1], list[i]] = [list[i], list[i-1]];
+  else if (a === "down" && i < list.length-1) [list[i+1], list[i]] = [list[i], list[i+1]];
+  else if (a === "openMat") { openModal(m); return; }
+  else if (a === "delMat") e.materiais.splice(e.materiais.indexOf(m),1);
+  else if (a === "addNota") e.notas.push({id:uid(), title:"", text:""});
+  else if (a === "delNota" && confirm("Excluir esta nota?")) e.notas.splice(e.notas.indexOf(n),1);
+  else return;
+  save(); render();
+});
+
+document.addEventListener("change", ev => {
+  if (ev.target.dataset.a === "toggle"){
+    const { m } = find(ev.target); m.done = ev.target.checked; save(); render();
+  }
+});
+
+document.addEventListener("input", ev => {
+  const t = ev.target, f = t.dataset.f; if (!f) return;
+  if (f === "areaText"){ data._textos[current] = t.value; save(); return; }
+  const { e, m, n } = find(t); if (!e) return;
+  if (f === "title") e.title = t.value;
+  else if (f === "mat") m.text = t.value;
+  else if (f === "nTitle") n.title = t.value;
+  else if (f === "nText") n.text = t.value;
+  save();
+});
+
+document.addEventListener("submit", ev => {
+  ev.preventDefault();
+  const form = ev.target, inp = form.querySelector("input"), v = inp.value.trim();
+  if (!v) return;
+  if (form.id === "addEtapa") data[current].push({id:uid(), title:v, materiais:[], notas:[]});
+  else if (form.dataset.form === "mat") find(form).e.materiais.push({id:uid(), text:v, done:false});
+  save(); render();
+  if (form.dataset.form === "mat") { /* keep focus for quick entry */
+    const id = form.closest(".etapa").dataset.id;
+    document.querySelector(`.etapa[data-id="${id}"] form[data-form=mat] input`).focus();
+  } else $("newEtapa").focus();
+});
+
+$("export").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+  a.download = "base-conhecimento.json"; a.click();
+};
+// ---- Anotações do material em tela grande ----
+let matAberto = null;
+function openModal(m){
+  matAberto = m;
+  $("modalTitle").value = m.text;
+  $("modalBody").value = m.body || "";
+  $("modal").hidden = false;
+  document.body.style.overflow = "hidden";
+  $("modalBody").focus();
+}
+function closeModal(){
+  if (!matAberto) return;
+  matAberto = null;
+  $("modal").hidden = true;
+  document.body.style.overflow = "";
+  render();
+}
+$("modalTitle").oninput = () => { if (matAberto){ matAberto.text = $("modalTitle").value; save(); } };
+$("modalBody").oninput = () => { if (matAberto){ matAberto.body = $("modalBody").value; save(); } };
+$("modalClose").onclick = closeModal;
+$("modal").addEventListener("mousedown", ev => { if (ev.target === $("modal")) closeModal(); });
+document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeModal(); });
+
+$("saveHtml").onclick = () => {
+  const c = document.documentElement.cloneNode(true);
+  c.querySelector("#main").innerHTML = "";
+  c.querySelector("#tabs").innerHTML = "";
+  c.querySelector("#status").textContent = "";
+  c.querySelector("#dados").textContent = JSON.stringify(data).replace(/</g, "\\u003c");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["<!doctype html>\n" + c.outerHTML], {type:"text/html"}));
+  a.download = "index.html"; a.click();
+};
+$("import").onclick = () => $("file").click();
+$("file").onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!confirm("Substituir todos os dados atuais pelo arquivo importado?")) return;
+    AREAS.forEach(([k]) => d[k] = Array.isArray(d[k]) ? d[k] : []);
+    d._textos = d._textos || {};
+    data = d; save(); render();
+  } catch(e){ alert("Arquivo inválido."); }
+  ev.target.value = "";
+};
+
+render();
+</script>
+</body>
+</html>
